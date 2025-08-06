@@ -1,3 +1,22 @@
+/*
+ * ClickHouse to Prometheus Exporter
+ * Copyright (C) 2025
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ */
+
 package main
 
 import (
@@ -10,6 +29,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,37 +39,38 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"gopkg.in/yaml.v3"
 )
 
 // Config represents the application configuration
 type Config struct {
-	ClickHouseURL    string        `json:"clickhouse_url"`
-	PrometheusPort   int           `json:"prometheus_port"`
-	QueryInterval    time.Duration `json:"query_interval"`
-	Queries          []QueryConfig `json:"queries"`
-	Debug            bool          `json:"debug"`
-	ClickHouseConfig ClickHouseConfig `json:"clickhouse_config"`
+	ClickHouseURL    string        `json:"clickhouse_url" yaml:"clickhouse_url"`
+	PrometheusPort   int           `json:"prometheus_port" yaml:"prometheus_port"`
+	QueryInterval    time.Duration `json:"query_interval" yaml:"query_interval"`
+	Queries          []QueryConfig `json:"queries" yaml:"queries"`
+	Debug            bool          `json:"debug" yaml:"debug"`
+	ClickHouseConfig ClickHouseConfig `json:"clickhouse_config" yaml:"clickhouse_config"`
 }
 
 // ClickHouseConfig holds ClickHouse connection settings
 type ClickHouseConfig struct {
-	Username     string `json:"username"`
-	Password     string `json:"password"`
-	Database     string `json:"database"`
-	MaxOpenConns int    `json:"max_open_conns"`
-	MaxIdleConns int    `json:"max_idle_conns"`
+	Username     string `json:"username" yaml:"username"`
+	Password     string `json:"password" yaml:"password"`
+	Database     string `json:"database" yaml:"database"`
+	MaxOpenConns int    `json:"max_open_conns" yaml:"max_open_conns"`
+	MaxIdleConns int    `json:"max_idle_conns" yaml:"max_idle_conns"`
 }
 
 // QueryConfig represents a single query configuration
 type QueryConfig struct {
-	Name        string            `json:"name"`
-	Query       string            `json:"query"`
-	MetricName  string            `json:"metric_name"`
-	MetricType  string            `json:"metric_type"` // gauge, counter
-	Help        string            `json:"help"`
-	Labels      []string          `json:"labels"`
-	ValueColumn string            `json:"value_column"`
-	LabelColumns map[string]string `json:"label_columns"` // column_name -> label_name
+	Name        string            `json:"name" yaml:"name"`
+	Query       string            `json:"query" yaml:"query"`
+	MetricName  string            `json:"metric_name" yaml:"metric_name"`
+	MetricType  string            `json:"metric_type" yaml:"metric_type"` // gauge, counter
+	Help        string            `json:"help" yaml:"help"`
+	Labels      []string          `json:"labels" yaml:"labels"`
+	ValueColumn string            `json:"value_column" yaml:"value_column"`
+	LabelColumns map[string]string `json:"label_columns" yaml:"label_columns"` // column_name -> label_name
 }
 
 // Exporter holds the state of our exporter
@@ -314,7 +335,7 @@ func (e *Exporter) Close() error {
 	return e.db.Close()
 }
 
-// loadConfig loads configuration from a JSON file
+// loadConfig loads configuration from a JSON or YAML file
 func loadConfig(filename string) (*Config, error) {
 	file, err := os.Open(filename)
 	if err != nil {
@@ -323,9 +344,34 @@ func loadConfig(filename string) (*Config, error) {
 	defer file.Close()
 
 	var config Config
-	decoder := json.NewDecoder(file)
-	if err := decoder.Decode(&config); err != nil {
-		return nil, fmt.Errorf("failed to decode config: %w", err)
+	
+	// Determine file format based on extension
+	ext := strings.ToLower(filepath.Ext(filename))
+	switch ext {
+	case ".yaml", ".yml":
+		decoder := yaml.NewDecoder(file)
+		if err := decoder.Decode(&config); err != nil {
+			return nil, fmt.Errorf("failed to decode YAML config: %w", err)
+		}
+	case ".json":
+		decoder := json.NewDecoder(file)
+		if err := decoder.Decode(&config); err != nil {
+			return nil, fmt.Errorf("failed to decode JSON config: %w", err)
+		}
+	default:
+		// Try to detect format by content
+		data, err := os.ReadFile(filename)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read config file: %w", err)
+		}
+		
+		// Try JSON first
+		if err := json.Unmarshal(data, &config); err != nil {
+			// Try YAML
+			if err := yaml.Unmarshal(data, &config); err != nil {
+				return nil, fmt.Errorf("failed to decode config as JSON or YAML: %w", err)
+			}
+		}
 	}
 
 	// Set defaults
@@ -348,7 +394,7 @@ func loadConfig(filename string) (*Config, error) {
 	return &config, nil
 }
 
-// createSampleConfig creates a sample configuration file
+// createSampleConfig creates a sample configuration file in JSON or YAML format
 func createSampleConfig(filename string) error {
 	config := Config{
 		ClickHouseURL:  "localhost:9000",
@@ -382,6 +428,17 @@ func createSampleConfig(filename string) error {
 					"event_type": "type",
 				},
 			},
+			{
+				Name:        "database_size",
+				Query:       "SELECT database, sum(bytes_on_disk) as size_bytes FROM system.parts WHERE active = 1 GROUP BY database",
+				MetricName:  "clickhouse_database_size_bytes",
+				MetricType:  "gauge",
+				Help:        "Size of ClickHouse databases in bytes",
+				ValueColumn: "size_bytes",
+				LabelColumns: map[string]string{
+					"database": "database",
+				},
+			},
 		},
 	}
 
@@ -391,9 +448,24 @@ func createSampleConfig(filename string) error {
 	}
 	defer file.Close()
 
-	encoder := json.NewEncoder(file)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(config)
+	// Determine format based on file extension
+	ext := strings.ToLower(filepath.Ext(filename))
+	switch ext {
+	case ".yaml", ".yml":
+		encoder := yaml.NewEncoder(file)
+		encoder.SetIndent(2)
+		defer encoder.Close()
+		return encoder.Encode(config)
+	case ".json":
+		encoder := json.NewEncoder(file)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(config)
+	default:
+		// Default to JSON for unknown extensions
+		encoder := json.NewEncoder(file)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(config)
+	}
 }
 
 func main() {
