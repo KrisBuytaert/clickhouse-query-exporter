@@ -240,6 +240,14 @@ func (e *Exporter) executeQuery(ctx context.Context, queryConfig QueryConfig) er
 			metricValue = float64(v)
 		case uint32:
 			metricValue = float64(v)
+		case int16:
+			metricValue = float64(v)
+		case uint16:
+			metricValue = float64(v)
+		case int8:
+			metricValue = float64(v)
+		case uint8:
+			metricValue = float64(v)
 		case int:
 			metricValue = float64(v)
 		case uint:
@@ -248,6 +256,12 @@ func (e *Exporter) executeQuery(ctx context.Context, queryConfig QueryConfig) er
 			metricValue = v
 		case float32:
 			metricValue = float64(v)
+		case bool:
+			if v {
+				metricValue = 1.0
+			} else {
+				metricValue = 0.0
+			}
 		case string:
 			if parsed, err := strconv.ParseFloat(v, 64); err == nil {
 				metricValue = parsed
