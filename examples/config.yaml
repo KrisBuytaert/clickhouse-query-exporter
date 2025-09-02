@@ -1,0 +1,74 @@
+# ClickHouse Prometheus Exporter Configuration
+# Managed by Puppet - DO NOT EDIT MANUALLY
+
+clickhouse_url: localhost:9000
+prometheus_port: 9398
+query_interval: 30s
+debug: false
+
+clickhouse_config:
+  username: default
+  password: ""
+  database: default
+  max_open_conns: 10
+  max_idle_conns: 5
+
+queries:
+  - name: database_size
+    query: "SELECT database, sum(bytes_on_disk) as size_bytes FROM system.parts WHERE active = 1 GROUP BY database"
+    metric_name: clickhouse_database_size_bytes
+    metric_type: gauge
+    help: Size of ClickHouse databases in bytes
+    value_column: size_bytes
+    label_columns:
+      database: database
+
+  - name: disk_usage
+    query: "SELECT name as disk_name, (total_space - free_space) as used_bytes, total_space, free_space FROM system.disks"
+    metric_name: clickhouse_disk_used_bytes
+    metric_type: gauge
+    help: Used disk space in bytes
+    value_column: used_bytes
+    label_columns:
+      disk_name: disk
+
+  - name: replication_absolute_delay
+    query: "SELECT database, table, absolute_delay FROM system.replicas"
+    metric_name: clickhouse_replication_absolute_delay
+    metric_type: gauge
+    help: ClickHouse absolute replication delay
+    value_column: absolute_delay
+    label_columns:
+      database: database
+      table: table
+
+  - name: replication_log_lag
+    query: "SELECT database, table, log_max_index - log_pointer as log_lag FROM system.replicas"
+    metric_name: clickhouse_replication_log_lag
+    metric_type: gauge
+    help: ClickHouse absolute replication log lag
+    value_column: log_lag
+    label_columns:
+      database: database
+      table: table
+
+  - name: replication_failed_replicas
+    query: "SELECT database, table, total_replicas - active_replicas as failed_replicas FROM system.replicas"
+    metric_name: clickhouse_replication_failed_replicas
+    metric_type: gauge
+    help: ClickHouse failed_replicas
+    value_column: failed_replicas
+    label_columns:
+      database: database
+      table: table
+
+  - name: replication_readonly
+    query: "SELECT database, table, is_readonly, FROM system.replicas"
+    metric_name: clickhouse_is_readonly
+    metric_type: gauge
+    help: ClickHouse  readonly_tables
+    value_column: is_readonly
+    label_columns:
+      database: database
+      table: table
+
