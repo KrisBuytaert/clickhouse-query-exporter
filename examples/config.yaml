@@ -12,6 +12,8 @@ clickhouse_config:
   database: default
   max_open_conns: 10
   max_idle_conns: 5
+  secure: false   # true: use TLS on the native protocol (port 9440 by default)
+  ca_file: ""     # optional CA bundle used to verify the server certificate
 
 queries:
   - name: database_size

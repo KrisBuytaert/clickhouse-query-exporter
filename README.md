@@ -41,6 +41,8 @@ clickhouse_config:
   database: default
   max_open_conns: 10
   max_idle_conns: 5
+  secure: false   # true: use TLS on the native protocol (port 9440 by default)
+  ca_file: ""     # optional CA bundle used to verify the server certificate
 
 queries:
   - name: database_size
@@ -53,6 +55,26 @@ queries:
       database: database
 
 ```
+
+## TLS
+
+Without `secure: true` the exporter uses the plain native protocol, and the ClickHouse password is sent in
+cleartext in the client Hello. Use TLS whenever the exporter and ClickHouse are not on the same host:
+
+```yaml
+clickhouse_url: clickhouse.example.com:9440
+clickhouse_config:
+  username: monitor
+  password: "..."
+  secure: true
+  ca_file: /etc/ssl/certs/clickhouse-ca.pem   # leave out to use the system roots
+```
+
+The server certificate is always verified (TLS 1.2 or newer). There is no option to skip verification.
+
+Debug mode (`-debug` or `debug: true`) logs the loaded configuration with the password masked.
+
+The metrics port has no authentication or TLS of its own; keep it on a trusted network or behind a proxy.
 
 ## Build :
 
