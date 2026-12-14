@@ -21,6 +21,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
 	"flag"
@@ -59,6 +61,10 @@ type ClickHouseConfig struct {
 	Database     string `json:"database" yaml:"database"`
 	MaxOpenConns int    `json:"max_open_conns" yaml:"max_open_conns"`
 	MaxIdleConns int    `json:"max_idle_conns" yaml:"max_idle_conns"`
+	// Secure enables TLS (with certificate verification) on the native protocol.
+	// Without it the password is sent in cleartext in the client Hello packet.
+	Secure bool   `json:"secure" yaml:"secure"`
+	CAFile string `json:"ca_file" yaml:"ca_file"` // optional CA bundle for Secure
 }
 
 // QueryConfig represents a single query configuration
@@ -84,14 +90,29 @@ type Exporter struct {
 // NewExporter creates a new exporter instance
 func NewExporter(config *Config) (*Exporter, error) {
 	// Build ClickHouse connection string
-	conn := clickhouse.OpenDB(&clickhouse.Options{
+	opts := &clickhouse.Options{
 		Addr: []string{config.ClickHouseURL},
 		Auth: clickhouse.Auth{
 			Database: config.ClickHouseConfig.Database,
 			Username: config.ClickHouseConfig.Username,
 			Password: config.ClickHouseConfig.Password,
 		},
-	})
+	}
+	if config.ClickHouseConfig.Secure {
+		tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
+		if config.ClickHouseConfig.CAFile != "" {
+			pem, err := os.ReadFile(config.ClickHouseConfig.CAFile)
+			if err != nil {
+				return nil, fmt.Errorf("failed to read ca_file: %w", err)
+			}
+			tlsConfig.RootCAs = x509.NewCertPool()
+			if !tlsConfig.RootCAs.AppendCertsFromPEM(pem) {
+				return nil, fmt.Errorf("no certificates found in ca_file %s", config.ClickHouseConfig.CAFile)
+			}
+		}
+		opts.TLS = tlsConfig
+	}
+	conn := clickhouse.OpenDB(opts)
 
 	// Configure connection pool
 	if config.ClickHouseConfig.MaxOpenConns > 0 {
@@ -515,7 +536,11 @@ func main() {
 	}
 
 	if config.Debug {
-		log.Printf("[DEBUG] Configuration loaded: %+v", config)
+		masked := *config
+		if masked.ClickHouseConfig.Password != "" {
+			masked.ClickHouseConfig.Password = "xxxxx"
+		}
+		log.Printf("[DEBUG] Configuration loaded: %+v", masked)
 	}
 
 	// Create exporter
